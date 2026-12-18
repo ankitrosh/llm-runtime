@@ -19,7 +19,7 @@ class Runtime:
                 or not all(isinstance(a, str) and a and "\0" not in a for a in args)
             ):
                 raise ValueError(f"invalid argv for rank {rank}")
-            result[rank] = args
+            result[rank] = list(args)
         return result
 
     def run(self, deployment, timeout=defaults.STARTUP_TIMEOUT):

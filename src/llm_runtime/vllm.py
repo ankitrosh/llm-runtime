@@ -41,6 +41,7 @@ class VLLM:
             options.update(
                 {"max-model-len": 2048, "max-num-seqs": 1, "enforce-eager": None}
             )
+        seen = set()
         for key, value in self.options.items():
             if not isinstance(key, str) or not re.fullmatch(r"[a-z][a-z0-9_-]*", key):
                 raise ValueError(
@@ -51,6 +52,9 @@ class VLLM:
             ):
                 raise ValueError(f"expected one scalar value or None for {key}")
             name = key.replace("_", "-")
+            if name in seen:
+                raise ValueError(f"duplicate vLLM option: {name}")
+            seen.add(name)
             if name in fixed or name in ("host", "port", "headless", "model"):
                 raise ValueError(f"conflicting vLLM option: {name}")
             options[name] = value

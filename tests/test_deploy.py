@@ -65,10 +65,13 @@ def test_readiness():
     k = Kubernetes("ctx", "ns")
     k.count = 2
     pod = {
-        "metadata": {"name": "a"},
+        "metadata": {"name": k.name + "-0", "labels": {"run": k.name, "rank": "0"}},
         "status": {"conditions": [{"type": "Ready", "status": "True"}]},
     }
-    other = {"metadata": {"name": "b"}, "status": {}}
+    other = {
+        "metadata": {"name": k.name + "-1", "labels": {"run": k.name, "rank": "1"}},
+        "status": {"phase": "Pending"},
+    }
     k.call = lambda *args: json.dumps({"items": [pod, other]})
     assert not k.ready()
     other["status"] = pod["status"].copy()
@@ -324,3 +327,123 @@ def test_incomplete_renderer_fails_before_create():
     with pytest.raises(ValueError, match="missing resources"):
         build(Config("m")).run(adapter)
     adapter.call.assert_not_called()
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX process groups")
+def test_occupied_endpoint():
+    import sys
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    from threading import Thread
+    from urllib.request import urlopen
+
+    class Healthy(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.end_headers()
+
+    with HTTPServer(("127.0.0.1", 0), Healthy) as server:
+        thread = Thread(target=server.serve_forever)
+        thread.start()
+        local = Local()
+        backend = Mock(
+            command=Mock(
+                return_value=[sys.executable, "-c", "import time; time.sleep(30)"]
+            )
+        )
+        try:
+            with pytest.raises(RuntimeError, match=str(server.server_port)):
+                local.start(
+                    build(Config("demo", port=server.server_port), backend=backend)
+                )
+                assert not local.ready()
+            assert local.process is None
+            with urlopen(f"http://127.0.0.1:{server.server_port}/health") as response:
+                assert response.status == 200
+        finally:
+            local.stop()
+            local.stop()
+            server.shutdown()
+            thread.join()
+
+
+@pytest.mark.parametrize("change", ["rank", "selector", "scope", "extra", "both"])
+def test_invalid_routing(change):
+    def broken(runtime, name):
+        service, leader, other = render(runtime, name)
+        selector = service["spec"]["selector"]
+        if change == "rank":
+            other["metadata"]["labels"]["rank"] = "0"
+        elif change == "selector":
+            selector["rank"] = "7"
+        elif change == "scope":
+            del selector["run"]
+        elif change == "extra":
+            selector["role"] = "missing"
+        else:
+            del selector["rank"]
+        return service, leader, other
+
+    adapter = Kubernetes("ctx", "ns", renderer=broken)
+    adapter.call = Mock()
+    with pytest.raises(ValueError):
+        adapter.start(build(Config("m", 2)))
+    adapter.call.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "change", ["missing", "duplicate", "substitute", "rank", "run", "terminating"]
+)
+def test_worker_identity(change):
+    k = Kubernetes("ctx", "ns")
+    k.call = Mock()
+    k.start(build(Config("m", 2)))
+    _, *pods = render(build(Config("m", 2)), k.name)
+    for pod in pods:
+        pod["status"] = {"conditions": [{"type": "Ready", "status": "True"}]}
+    k.call = lambda *args: json.dumps({"items": pods})
+    pods.reverse()
+    assert k.ready()
+    meta = pods[0]["metadata"]
+    if change == "missing":
+        pods.pop()
+    elif change == "duplicate":
+        pods[0] = pods[1]
+    elif change == "substitute":
+        meta["name"] = "foreign"
+    elif change == "terminating":
+        meta["deletionTimestamp"] = "now"
+    else:
+        meta["labels"][change] = "wrong"
+    with pytest.raises(RuntimeError):
+        k.ready()
+
+
+def test_cli_double_failure(monkeypatch, capsys):
+    import subprocess
+    import sys
+
+    from llm_runtime import cli as entry
+
+    k = Kubernetes("ctx", "ns")
+    k.call = Mock(
+        side_effect=[
+            "",
+            subprocess.TimeoutExpired("kubectl", 25),
+            RuntimeError("delete failed"),
+            "",
+        ]
+    )
+    monkeypatch.setattr(entry, "Kubernetes", lambda *args, **kwargs: k)
+    monkeypatch.setattr(
+        sys, "argv", ["llm-runtime", "deploy", "--live", "--target", "kubernetes"]
+    )
+    with pytest.raises(SystemExit):
+        entry.main()
+    error = capsys.readouterr().err
+    assert f"Unconfirmed create of pod/{k.name}-0" in error
+    assert f"Inspect run={k.name}" in error and "delete failed" in error
+    assert k.created == ["service/" + k.name]
+    k.stop()
+    k.stop()
+    assert k.call.call_count == 4
+    assert k.call.call_args_list[-1] == k.call.call_args_list[-2]

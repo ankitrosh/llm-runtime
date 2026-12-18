@@ -5,8 +5,13 @@ build-backend="setuptools.build_meta"
 [project]
 name="llm-runtime"
 version="0.1.0"
+description="Plan, check and deploy Python-configurable vLLM servers locally or on Kubernetes."
+readme="README.md"
 requires-python=">=3.12"
 dependencies=["PyYAML>=6"]
+[project.urls]
+Repository="https://github.com/ankitrosh/llm-runtime"
+Issues="https://github.com/ankitrosh/llm-runtime/issues"
 [project.optional-dependencies]
 dev=["pytest>=8","ruff"]
 [project.scripts]

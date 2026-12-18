@@ -55,6 +55,10 @@ def main():
             previous = signal.signal(signal.SIGTERM, _terminate)
             try:
                 runtime.run(adapter, args.timeout)
+            except Exception as exc:
+                if exc.__context__ is not None and not exc.__suppress_context__:
+                    parser.error(f"{exc.__context__} Cleanup failed: {exc}")
+                raise
             finally:
                 signal.signal(signal.SIGTERM, previous)
     except KeyboardInterrupt:

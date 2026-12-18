@@ -257,3 +257,29 @@ def test_backend_contract_rejects_invalid_image_and_unstable_commands():
     backend.command = lambda *args: next(results)
     with pytest.raises(ValueError, match="deterministic"):
         check(runtime)
+
+
+def test_reused_argv():
+    from llm_runtime.runtime import check
+
+    class Backend:
+        image = "double"
+
+        def command(self, plan, rank, master, bind):
+            shared[:] = ["serve", str(rank)]
+            return shared
+
+    shared = []
+    runtime = build(Config("m", 2), backend=Backend())
+    commands = check(runtime)
+    shared.clear()
+    assert commands == runtime.commands() == {0: ["serve", "0"], 1: ["serve", "1"]}
+
+
+def test_duplicate_options():
+    from llm_runtime.vllm import VLLM
+
+    backend = VLLM(options={"max_num_seqs": 4, "max-num-seqs": 2})
+    backend.smoke_test = True
+    with pytest.raises(ValueError, match="max-num-seqs"):
+        build(Config("m"), backend=backend).commands()

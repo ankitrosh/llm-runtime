@@ -1,10 +1,6 @@
 # Current state
 
-M1–6 offline, M7 discovery, M8–10 direct EC2 and container, M11–14 EKS and recovery validated on 2026-12-18. See [README](README.md) for contracts and [AWS validation](AWS_VALIDATION.md) for the setup and limits. Fresh approval required for new resources. Hosted CI remains unverified.
-
-## M15 release audit
-
-See [architecture, repository inventory and capability matrix](ARCHITECTURE.md). Python 3.13.9 on macOS, fresh 0.1.0 wheel and offline CLI examples verified outside the checkout. 59 CPU tests passed, one GPU skip. No live run in M15. Release candidate only. License, final package metadata, hosted CI and validation of the final changes on GPU remain open.
+0.1.0 release candidate. [Hosted run 50275280760](https://github.com/ankitrosh/llm-runtime/actions/runs/50275280760) passed on Python 3.12 and 3.13 at M15, each with 59 passes and one GPU skip. The subsequent correctness and packaging changes were tested offline on macOS Python 3.13 (74 passed, one GPU skip). Hosted CI has yet to run on these edits. License undecided. Historical live tests below predate M15 and the final fixes. Fresh authorization required for live work.
 
 ## EKS
 
@@ -14,11 +10,11 @@ EKS 1.35, two g5.xlarge A10Gs, one zone, staged weights and trusted runtime pack
 
 | Concurrency | Default tok/s | Trace tok/s | Default TTFT | Trace TTFT |
 | ---: | ---: | ---: | ---: | ---: |
-| 1 | 15.23 | 15.25 | 111.0 | 110.5 |
-| 2 | 28.89 | 28.99 | 171.7 | 171.1 |
-| 4 | 55.98 | 56.07 | 290.7 | 286.4 |
+| 1 | 15.225 | 15.245 | 111.00 | 110.55 |
+| 2 | 28.885 | 28.995 | 171.65 | 171.05 |
+| 4 | 55.980 | 56.070 | 290.65 | 286.40 |
 
-Reported medians used unrounded measurements. The CSV contains rounded values and omits batch wall times. No speedup established. Historical gateway figure 55.19 tok/s unverified. A Kubernetes timeout interrupted baseline engine log capture. Both benchmark summaries and trace rank logs were inspected. A timed-out create left no resources. Explicit retry with 45-second API timeout passed. Injected rank failure during startup and live rank loss both triggered cleanup. One explicit fresh deployment returned the same completion in a run that reached readiness in 106.7 s. No automatic failover or in-flight replay.
+These are exact midpoints of the two rounded CSV values per cell. Rounding alone can shift each midpoint by up to 0.005 tok/s or 0.05 ms relative to the original unrounded median. Batch wall times are unavailable. No speedup established. Historical gateway figure 55.19 tok/s unverified. A Kubernetes timeout interrupted baseline engine log capture. Both benchmark summaries and trace rank logs were inspected. A timed-out create left no resources. Explicit retry with 45-second API timeout passed. Injected rank failure during startup and live rank loss both triggered cleanup. One explicit fresh deployment returned the same completion in a run that reached readiness in 106.7 s. No automatic failover or in-flight replay.
 
 ## Direct EC2 and local checks
 
@@ -28,4 +24,4 @@ Earlier g5.2xlarge Qwen3-8B native smoke and offline amd64 container passed. Def
 
 Profile llm-runtime in us-east-2. Earlier single-GPU run fully removed (~$0.37–0.48 estimated). Pre-existing resources untouched.
 
-EKS teardown verified at 09:58 UTC on December 18. Both GPUs launched 09:23:38, entered shutdown 09:45:55 and terminated. Cluster deletion confirmed 09:54:23. No run resources remain in the audited inventory. Estimated EKS run ~$0.85–1.08, billing unverified. See [HANDOFF.md](HANDOFF.md) for continuity.
+EKS teardown verified at 09:58 UTC on December 18. Both GPUs launched 09:23:38, entered shutdown 09:45:55 and terminated. Cluster deletion confirmed 09:54:23. No run resources remain in the audited inventory. Estimated EKS run ~$0.85–1.08, billing unverified.

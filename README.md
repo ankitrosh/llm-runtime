@@ -2,9 +2,9 @@
 
 Plan a vLLM server, change one function and run the same checks locally or before Kubernetes deployment. Clients call the engine directly.
 
-## 1. Plan without a GPU
+## 1. Change a model without a GPU
 
-Use Python 3.12+ in a virtual environment. Run from the repository root.
+Use Python 3.12+ in a virtual environment. Run from the repository root or an extracted source distribution.
 
 ```sh
 python -m pip install -e ".[dev]"
@@ -53,9 +53,11 @@ argv = check(runtime)[0]
 assert argv[argv.index("--max-num-seqs") + 1] == "4"
 ```
 
-To replace the engine, pass an object with `image` and a deterministic `command(plan, rank, master, bind)` returning an argv list. See the [test double](tests/test_contracts.py) and [capability matrix](ARCHITECTURE.md).
+## 3. Replace the backend
 
-## 3. Deploy on authorized infrastructure
+To replace the engine, pass an object with `image` and a deterministic `command(plan, rank, master, bind)` returning a nonempty list of nonempty argument strings. Honor the rank and endpoints. Pass it as `build(config, backend=your_backend)` and run `check(runtime)`, or export `backend` from a trusted override file and run `llm-runtime test --overrides examples/overrides.py` after adding it there. See the [test double](tests/test_contracts.py) and [capability matrix](ARCHITECTURE.md).
+
+## 4. Deploy on authorized infrastructure
 
 Live runs can download models and incur charges. Use a trusted network. The API here has no authentication. On Linux with a supported GPU, install `vllm==0.11.2` alongside this project in a Python 3.12 environment. Check model fit and free ports first. The default workload and the same workload with a trusted override run separately.
 
@@ -76,7 +78,7 @@ llm-runtime deploy --live --target kubernetes --context "$CTX" --namespace "$NS"
 
 From another terminal set RUN to the printed label value, then use `kubectl --context "$CTX" -n "$NS" logs "$RUN-0"` or `kubectl --context "$CTX" -n "$NS" port-forward "pod/$RUN-0" 8000:8000`. Cleanup is asynchronous. Inspect Pods and Services with `-l "run=$RUN"` after failures or interruptions before explicitly restarting.
 
-## 4. Try a native scheduler
+## 5. Try a native scheduler
 
 [TraceScheduler](src/llm_runtime/scheduler.py) delegates to the pinned scheduler. Install the package on every worker. For a staged local model, the opt-in test runs one sequence in eager mode with a 2,048-token context. It requires generated text and a fresh scheduler marker.
 

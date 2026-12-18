@@ -37,6 +37,10 @@ The December 18 run used an isolated EKS 1.35 cluster and two On-Demand g5.xlarg
 - On an isolated run only, exercise startup failure and worker loss after readiness. Confirm cleanup by label before an explicit restart. API timeouts can leave create results uncertain. Inspect the label before retrying. The successful retry used `Kubernetes(..., request_timeout=45)`. This bounds individual kubectl requests separately from startup.
 - Capture results, remove workload resources and verify the namespace. Delete only the approved worker group, then cluster, run template and temporary roles. Verify instance, disk, network interface, security group and IAM cleanup. The runtime owns its Pods and Service only.
 
+## Future comparison
+
+Compare direct vanilla vLLM, llm-runtime defaults and llm-runtime with TraceScheduler. Use the same pinned engine, hardware, weights, flags (except scheduler selection), direct endpoint, requests, warmup and concurrency schedule. Capture resolved commands, raw batch wall times, token counts, failures and per-request latencies across repeated runs. The two historical repeats compare only the two runtime configurations and establish no speedup.
+
 ## Direct EC2 benchmark commands
 
 Use [vllm bench serve](https://docs.vllm.ai/en/v0.11.2/cli/bench/serve/) from a second terminal with the exact served model identifier and tokenizer available.

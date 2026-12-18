@@ -3,6 +3,7 @@
 import json
 import os
 import signal
+import socket
 import subprocess
 import time
 from urllib.request import urlopen
@@ -34,7 +35,15 @@ class Local(Foreground):
             raise ValueError("local execution requires one node")
         if os.name != "posix":
             raise RuntimeError("use a Linux GPU host")
-        self.url = f"http://127.0.0.1:{runtime.plan.config.port}/health"
+        port = runtime.plan.config.port
+        try:
+            with socket.create_connection(("127.0.0.1", port), timeout=2):
+                raise RuntimeError(
+                    f"127.0.0.1:{port} already in use. Choose a free port."
+                )
+        except ConnectionRefusedError:
+            pass
+        self.url = f"http://127.0.0.1:{port}/health"
         if verify := getattr(runtime.backend, "verify_local", None):
             verify()
         self.process = subprocess.Popen(runtime.commands()[0], start_new_session=True)
@@ -129,19 +138,40 @@ def render(runtime, name="llm"):
         }
 
 
+def worker_ranks(name, count):
+    return {f"{name}-{rank}": str(rank) for rank in range(count)}
+
+
 def manifests(runtime, name, renderer=render):
     """Require the Service and labeled workers used by readiness and cleanup."""
     docs = list(renderer(runtime, name))
     expected = {("Service", name)}
-    expected.update(("Pod", f"{name}-{rank}") for rank in runtime.plan.ranks)
+    ranks = worker_ranks(name, runtime.plan.config.workers)
+    expected.update(("Pod", pod) for pod in ranks)
+    workers = {}
+    selector = {}
     for doc in docs:
         meta = doc["metadata"]
         key = (doc["kind"], meta["name"])
         if key not in expected or meta.get("labels", {}).get("run") != name:
             raise ValueError(f"unexpected or mislabeled resource for run={name}")
         expected.remove(key)
+        if doc["kind"] == "Service":
+            selector = doc.get("spec", {}).get("selector")
+        else:
+            rank = ranks[meta["name"]]
+            if meta["labels"].get("rank") != rank:
+                raise ValueError(f"incorrect rank for {meta['name']}")
+            workers[rank] = meta["labels"]
     if expected:
         raise ValueError(f"missing resources for run={name}")
+    if not isinstance(selector, dict) or selector.get("run") != name:
+        raise ValueError(f"Service selector must include run={name}")
+    matches = {
+        rank for rank, labels in workers.items() if selector.items() <= labels.items()
+    }
+    if matches != {"0"}:
+        raise ValueError(f"Service selector must target only rank zero for run={name}")
     return docs
 
 
@@ -184,7 +214,9 @@ class Kubernetes(Foreground):
                 self.call("create", "-f", "-", data=json.dumps(doc))
             except (subprocess.TimeoutExpired, subprocess.CalledProcessError) as exc:
                 raise RuntimeError(
-                    f"Unconfirmed create of {resource}. Inspect run={self.name} before retrying."
+                    f"Unconfirmed create of {resource} ({type(exc).__name__}). "
+                    f"Inspect run={self.name} on Pods and Services before retrying. "
+                    "Verify ownership before deleting."
                 ) from exc
             self.created.append(resource)
 
@@ -194,14 +226,26 @@ class Kubernetes(Foreground):
         )["items"]
         if len(pods) != self.count:
             raise RuntimeError("missing worker")
+        expected = worker_ranks(self.name, self.count)
         ready = True
         for pod in pods:
+            meta = pod.get("metadata", {})
+            labels = meta.get("labels", {})
+            rank = expected.pop(meta.get("name"), None)
+            if (
+                rank is None
+                or labels.get("rank") != rank
+                or labels.get("run") != self.name
+            ):
+                raise RuntimeError(
+                    f"unexpected or mislabeled worker for run={self.name}"
+                )
             status = pod.get("status", {})
             if status.get("phase") in ("Failed", "Succeeded") or pod["metadata"].get(
                 "deletionTimestamp"
             ):
                 raise RuntimeError("worker exited: " + pod["metadata"]["name"])
-            ready &= any(
+            ready &= status.get("phase") != "Pending" and any(
                 x["type"] == "Ready" and x["status"] == "True"
                 for x in status.get("conditions", [])
             )

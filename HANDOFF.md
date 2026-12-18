@@ -1,6 +1,6 @@
 # Resume llm-runtime
 
-M15 release audit snapshot from 2026-12-18 UTC. Use the current working tree over this snapshot if they differ. The repository is standalone on main. The M15 changes build on 11cc94b. Check git status and the latest commit before resuming. No image or package release was made.
+Final offline release preparation from 2026-12-18 UTC. Use the current working tree over this snapshot if they differ. The repository is standalone on main. Working changes build on 515f557. Check git status and the latest commit before resuming. No image or package release was made.
 
 ## Start here
 
@@ -27,7 +27,7 @@ The Mac has Python 3.13.9 and an editable dev install. Recreate a missing enviro
 
 ## Evidence and reproduction
 
-See STATUS.md for headline results, AWS_VALIDATION.md for model and image revisions and the pinned V1 script, and benchmarks/qwen3-14b-eks.csv for all twelve measured batches. Rates are rounded per batch. Summary medians were computed before rounding. The archived V1 gateway rate is an unverified historical reference. Direct requests inside rank zero bypassed the gateway. Two repeats cannot establish superiority.
+See STATUS.md for headline results, AWS_VALIDATION.md for model and image revisions and the pinned V1 script, and benchmarks/qwen3-14b-eks.csv for all twelve measured batches. Rates are rounded per batch. STATUS now reports medians recalculated from rounded CSV rows. The archived V1 gateway rate is an unverified historical reference. Direct requests inside rank zero bypassed the gateway. Two repeats cannot establish superiority.
 
 - The single-node host used Ubuntu 24.04, Python 3.12.3, NVIDIA 620.70.10, torch 2.9.0+cu128 and vLLM 0.11.2. Installation also constrained transformers to 4.57.3, setuptools below 81, numpy below 2.3 and openai below 2. Keep the login session open. Two earlier worker launches failed with shared-memory errors. The cause remains unconfirmed.
 - The temporary EKS 1.35 managed group used AL2023 NVIDIA and device plugin v0.17.1. It ran the upstream amd64 vLLM image and mounted the runtime via ConfigMap, rather than publishing the custom image. Staging downloaded public model files to each node, checking LFS SHA-256. Qwen3-8B and 14B revisions are in AWS_VALIDATION.md. OPT-125M used 27dcfa74d334bc871f3234de431e71c6eeba5dd6. No model weights were copied to the Mac.
@@ -41,10 +41,8 @@ Both temporary runs ended. December approvals were scoped to those runs only. No
 
 The final inventory found zero EKS clusters, Auto Scaling groups, launch templates, run roles, run network interfaces, EIPs or unattached disks. Pre-existing storage, IAM and networking were preserved. No V1 resources were cleaned up. The two runs together were estimated at about $1.22–1.56 before taxes or discounts. Billing has not been reconciled. Do not attribute pre-existing storage costs to these runs.
 
-## M15 release review
+## Release preparation
 
-Read ARCHITECTURE.md for the inventory, extension mechanisms and known limits. Use `VLLM(options={"max_num_seqs": 4})` instead of editing generated arguments. The staged example exports `renderer` (previously `staged`) so the existing CLI can use it. Update direct imports accordingly. In Python, pass the renderer to Kubernetes separately from build. Keep examples/staged.yaml and examples/staged.py together. The wheel contains library and CLI only.
+See STATUS.md for hosted baseline and local results. Include MANIFEST.in in any future commit. The source archive includes offline examples and CI. The wheel contains the package and CLI. No operations or deadlines are active. License decision, hosted checks on final edits and authorized packaged GPU smoke remain open.
 
-Fresh wheel and CPU checks supersede the previous clean-install follow-up. Ambiguous create, failed cleanup, shutdown retry and adapter isolation have regression coverage. No M15 cloud, GPU or image build was performed. The audit covers the project files, including .dockerignore, examples/staged.py, examples/staged.yaml, AWS_VALIDATION.md, HANDOFF.md and the benchmark CSV. Check git status before any future publication. No approval to publish is implied.
-
-Next decisions are license, distribution metadata and a stable public API. Hosted CI and final GPU smoke verification remain outstanding. Consider a reproducible driver recording raw batch wall times only if needed. No automatic failover or broader architecture change was approved.
+Resume prompt: Read AGENTS.md, STATUS.md and HANDOFF.md, inspect the working tree against 515f557 and preserve the offline release fixes. Do not publish or launch infrastructure.
