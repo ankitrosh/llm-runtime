@@ -52,7 +52,6 @@ class Local(Foreground):
         p = self.process
         if p is None:
             return
-        self.process = None
         try:
             os.killpg(p.pid, signal.SIGTERM)
             try:
@@ -63,6 +62,7 @@ class Local(Foreground):
         except ProcessLookupError:
             pass
         p.wait(timeout=5)
+        self.process = None
 
 
 def render(runtime, name="llm"):
@@ -90,7 +90,7 @@ def render(runtime, name="llm"):
             probe = {
                 "exec": {
                     "command": [
-                        "python",
+                        "python3",
                         "-c",
                         f"import urllib.request; urllib.request.urlopen('http://{name}:{c.port}/health',timeout=2)",
                     ]
@@ -129,17 +129,37 @@ def render(runtime, name="llm"):
         }
 
 
+def manifests(runtime, name, renderer=render):
+    """Require the Service and labeled workers used by readiness and cleanup."""
+    docs = list(renderer(runtime, name))
+    expected = {("Service", name)}
+    expected.update(("Pod", f"{name}-{rank}") for rank in runtime.plan.ranks)
+    for doc in docs:
+        meta = doc["metadata"]
+        key = (doc["kind"], meta["name"])
+        if key not in expected or meta.get("labels", {}).get("run") != name:
+            raise ValueError(f"unexpected or mislabeled resource for run={name}")
+        expected.remove(key)
+    if expected:
+        raise ValueError(f"missing resources for run={name}")
+    return docs
+
+
 class Kubernetes(Foreground):
-    def __init__(self, context, namespace):
+    def __init__(self, context, namespace, *, renderer=render, request_timeout=15):
         if not context or not namespace:
             raise ValueError("provide --context and --namespace")
+        if type(request_timeout) is not int or request_timeout <= 0:
+            raise ValueError("expected positive kubectl timeout in seconds")
+        self.request_timeout = request_timeout
+        self.renderer = renderer
         self.prefix = [
             "kubectl",
             "--context",
             context,
             "--namespace",
             namespace,
-            "--request-timeout=15s",
+            f"--request-timeout={request_timeout}s",
         ]
         self.name = "llm-" + uuid4().hex[:12]
         self.created = []
@@ -151,16 +171,22 @@ class Kubernetes(Foreground):
             text=True,
             check=True,
             stdout=subprocess.PIPE,
-            timeout=25,
+            timeout=self.request_timeout + 10,
         ).stdout
 
     def start(self, runtime):
-        docs = list(render(runtime, self.name))
+        docs = manifests(runtime, self.name, self.renderer)
         self.count = len(docs) - 1
         print(f"Run label run={self.name}", flush=True)
         for doc in docs:
-            self.call("create", "-f", "-", data=json.dumps(doc))
-            self.created.append(doc["kind"].lower() + "/" + doc["metadata"]["name"])
+            resource = doc["kind"].lower() + "/" + doc["metadata"]["name"]
+            try:
+                self.call("create", "-f", "-", data=json.dumps(doc))
+            except (subprocess.TimeoutExpired, subprocess.CalledProcessError) as exc:
+                raise RuntimeError(
+                    f"Unconfirmed create of {resource}. Inspect run={self.name} before retrying."
+                ) from exc
+            self.created.append(resource)
 
     def ready(self):
         pods = json.loads(

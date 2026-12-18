@@ -1,5 +1,6 @@
 from dataclasses import dataclass
 
+from . import defaults
 from .contracts import Backend, Plan
 
 
@@ -21,7 +22,7 @@ class Runtime:
             result[rank] = args
         return result
 
-    def run(self, deployment, timeout=600):
+    def run(self, deployment, timeout=defaults.STARTUP_TIMEOUT):
         """Foreground ownership. stop must tolerate partial start and repeated calls."""
         try:
             deployment.start(self)

@@ -1,80 +1,96 @@
 # llm-runtime
-Use Python 3.12+ in an activated virtual environment.
+
+Plan a vLLM server, change one function and run the same checks locally or before Kubernetes deployment. Clients call the engine directly.
+
+## 1. Plan without a GPU
+
+Use Python 3.12+ in a virtual environment. Run from the repository root.
 
 ```sh
 python -m pip install -e ".[dev]"
 llm-runtime plan
+llm-runtime test
 llm-runtime plan --config examples/small.yaml
 llm-runtime plan --config examples/other.yaml
-llm-runtime plan --overrides examples/overrides.py
-```
-
-These commands print argv without loading models. Swap Qwen3-14B for Qwen3-8B or OPT by changing only model. Read config.yaml, contracts.read, defaults, factory.build, Runtime.commands and vllm.VLLM.command in order. The trusted Python example delegates to defaults.memory and changes only the GPU memory fraction. Prefix imports and helpers with underscore. YAML never selects code.
-
-## Reuse the checks
-
-```sh
-llm-runtime test
-llm-runtime test --overrides examples/overrides.py
-llm-runtime render --config examples/two.yaml
 python ci.py
 ```
+
+The default [config](config.yaml) selects Qwen3-14B. Change only `model` for Qwen3-8B or OPT-125M. Model fit still depends on hardware. A wheel includes the library and CLI. Outside the checkout supply your own YAML with `--config`, or copy the example files. The default path is `./config.yaml`.
+
+## 2. Override one function
+
+[examples/overrides.py](examples/overrides.py) delegates to [defaults.py](src/llm_runtime/defaults.py) and reduces the GPU memory fraction from 0.9 to 0.8.
+
+```python
+from llm_runtime import defaults as _defaults
+
+
+def memory(config):
+    return round(_defaults.memory(config) - 0.1, 2)
+```
+
+```sh
+llm-runtime plan --overrides examples/overrides.py
+llm-runtime test --overrides examples/overrides.py
+python -m pytest -q tests/test_contracts.py
+```
+
+The CLI executes explicitly selected **trusted Python**. Prefix helpers and imports with an underscore. Public names select `model`, `ranks`, `memory`, `backend` or the Kubernetes `renderer`. YAML never selects code. Keep secrets out of inputs, arguments, manifests and errors.
+
+The CLI test checks offline contracts and manifest structure. Assert your intended change too.
 
 ```python
 from llm_runtime import Config, build
 from llm_runtime.runtime import check
+from llm_runtime.vllm import VLLM
 
-runtime = build(Config("Qwen/Qwen3-8B"), memory=lambda config: 0.75)
-commands = check(runtime)
-assert runtime.plan.memory == 0.75
+backend = VLLM(
+    options={"max_model_len": 2048, "max_num_seqs": 4, "enforce_eager": None}
+)
+runtime = build(Config("Qwen/Qwen3-8B"), memory=lambda config: 0.8, backend=backend)
+assert runtime.plan.memory == 0.8
+argv = check(runtime)[0]
+assert argv[argv.index("--max-num-seqs") + 1] == "4"
 ```
 
-The same checks run for each CLI action. They validate model arguments, ports, complete contiguous ranks, memory fraction, image and deterministic nonempty argv. Add assertions about your intended changes as in tests/test_contracts.py. Hooks take Config and inherit omitted functions from defaults.py. Public names in a trusted override file become keyword arguments to build. Exceptions propagate to Python callers. Keep credentials out of config, arguments, hooks and exceptions.
+To replace the engine, pass an object with `image` and a deterministic `command(plan, rank, master, bind)` returning an argv list. See the [test double](tests/test_contracts.py) and [capability matrix](ARCHITECTURE.md).
 
-To substitute an engine, pass backend=your_object. Implement contracts.Backend with an image string and pure command(plan, rank, master, bind) returning an argument list including the executable. Honor the rank and endpoints. Optional verify_local() checks installed dependencies and pod_ip_env names the variable for pod IP injection. See FakeBackend in tests for a planning-only double. The supplied deployment adapters expect HTTP GET /health on rank zero. Other protocols can provide start(runtime), wait_ready(timeout), monitor() and idempotent stop() to runtime.run. The runtime always calls stop, including after partial startup.
+## 3. Deploy on authorized infrastructure
 
-## Live operations
-
-Only run these commands on authorized infrastructure. Live runs can download weights and incur costs. Use an isolated trusted network and namespace. The API has no authentication here. Keep model access credentials outside the manifests. Verify model fit, backend compatibility and free ports first.
-
-On a supported Linux GPU machine activate a Python 3.12 environment with the project and vllm==0.11.2 installed together. One local node can use multiple GPUs. Set gpus per worker for tensor parallelism. workers sets pipeline parallelism and the number of Kubernetes pods. Both default to one. port defaults to 8000 and master_port to 29500. Multi-worker plan output illustrates argv on loopback. Use render for actual pod networking.
+Live runs can download models and incur charges. Use a trusted network. The API here has no authentication. On Linux with a supported GPU, install `vllm==0.11.2` alongside this project in a Python 3.12 environment. Check model fit and free ports first. The default workload and the same workload with a trusted override run separately.
 
 ```sh
-llm-runtime deploy --live --config examples/small.yaml
+llm-runtime deploy --live
+# Stop the first server before running this command.
+llm-runtime deploy --live --overrides examples/overrides.py
 ```
 
-The local process logs to the terminal. After readiness send requests to http://127.0.0.1:8000/v1/completions. Ctrl+C terminates the process group. No daemon or automatic retry runs. Restart explicitly after diagnosing failures.
+Local execution supports one worker. Check `http://127.0.0.1:8000/health` and send requests to `/v1/completions`. Use Ctrl+C or SIGTERM to stop. For one A10G use the bounded smoke settings below. Normal serving inherits engine context limits.
 
-For Kubernetes use kubectl with permissions to create and delete Services and Pods and list Pods. Requires NVIDIA GPU resources, pod DNS, unrestricted communication among workers, Python in worker images and sufficient shared memory. Pods may share a host. The headless Service publishes rank zero before readiness so rendezvous can start. Worker readiness combines a running container with a successful leader health request. It cannot independently prove GPU progress. Use the printed run label and explicit context and namespace in a second terminal.
+For Kubernetes, provide GPU resources, worker connectivity, DNS, Python 3 in images and kubectl access to create/delete Pods and Services and list Pods. Verify the rendered output before deploying.
 
 ```sh
+llm-runtime render --config examples/two.yaml
 llm-runtime deploy --live --target kubernetes --context "$CTX" --namespace "$NS" --config examples/two.yaml --timeout 900
-kubectl --context "$CTX" -n "$NS" get pods -l "run=$RUN"
-kubectl --context "$CTX" -n "$NS" logs "$RUN-0"
-kubectl --context "$CTX" -n "$NS" port-forward "pod/$RUN-0" 8000:8000
 ```
 
-Set RUN to the printed name without run=. Check pod events for unschedulable GPUs or image errors, then rank logs for model access, memory and rendezvous failures. Startup polls until timeout (600 seconds by default plus in-flight checks). Failure, lost readiness or Ctrl+C requests deletion of resources confirmed created. Deletion is asynchronous. Inspect the run label after interrupted API calls, forced exit or cleanup errors and remove any verified leftovers. Capture logs before teardown.
+From another terminal set RUN to the printed label value, then use `kubectl --context "$CTX" -n "$NS" logs "$RUN-0"` or `kubectl --context "$CTX" -n "$NS" port-forward "pod/$RUN-0" 8000:8000`. Cleanup is asynchronous. Inspect Pods and Services with `-l "run=$RUN"` after failures or interruptions before explicitly restarting.
 
-## Native scheduler and measurement
+## 4. Try a native scheduler
 
-The [pinned serving CLI](https://docs.vllm.ai/en/v0.11.2/cli/serve/), [headless path](https://github.com/vllm-project/vllm/blob/v0.11.2/vllm/entrypoints/cli/serve.py) and [scheduler](https://github.com/vllm-project/vllm/blob/v0.11.2/vllm/v1/core/sched/scheduler.py) define this example. TraceScheduler delegates scheduling and records its first nonempty decision. Install this package on every worker. For Kubernetes build from the repository root and preload the tagged image on every eligible node or set backend.image in examples/native.py to an accessible build.
+[TraceScheduler](src/llm_runtime/scheduler.py) delegates to the pinned scheduler. Install the package on every worker. For a staged local model, the opt-in test runs one sequence in eager mode with a 2,048-token context. It requires generated text and a fresh scheduler marker.
 
 ```sh
-docker build -f examples/Dockerfile -t llm-runtime-trace:0.11.2 .
-llm-runtime render --config examples/two.yaml --overrides examples/native.py
+RUN_GPU=1 LOCAL_MODEL=/models/Qwen3-8B python -m pytest -q tests/test_native.py
 ```
 
-Add --overrides examples/native.py to deploy to select it. After a request look for "TraceScheduler scheduled tokens" in engine logs. Missing module errors indicate a worker installation problem. The local opt-in test requires a staged compatible model directory, idle ports and a GPU. It checks a fresh marker and generated tokens.
+For a packaged worker, build [the image](examples/Dockerfile) and preload it or select an accessible tag in [native.py](examples/native.py). Append `--overrides examples/native.py` to both render and deploy. Look for `TraceScheduler scheduled tokens` after a request.
+
+Alternatively, [staged.py](examples/staged.py) mounts verified weights from a dedicated `/srv/models` on each node and trusted package files from a `runtime` ConfigMap. Restrict write access to both. Use only on nodes where host mounts are allowed. The following checks are offline.
 
 ```sh
-RUN_GPU=1 LOCAL_MODEL=/models/Qwen3-8B python -m pytest tests/test_native.py -q
+llm-runtime test --config examples/staged.yaml --overrides examples/staged.py
+llm-runtime render --config examples/staged.yaml --overrides examples/staged.py
 ```
 
-Use [vllm bench serve](https://docs.vllm.ai/en/v0.11.2/cli/bench/serve/) from a second terminal with the exact served model identifier and tokenizer available.
-
-```sh
-vllm bench serve --backend vllm --base-url http://127.0.0.1:8000 --model Qwen/Qwen3-8B --dataset-name random --random-input-len 128 --random-output-len 32 --num-prompts 50
-```
-
-Compare successful request counts, output tokens per second and time to first token after warmup on identical hardware and inputs. Invocation alone establishes no speedup. Custom architectures need backend support or native model registration. Attention, KV cache, collectives and sampling remain engine responsibilities.
+Use those same flags for Kubernetes deployment after staging. See [validation and benchmark commands](AWS_VALIDATION.md) and [measured results](STATUS.md).

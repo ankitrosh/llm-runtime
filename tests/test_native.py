@@ -22,19 +22,41 @@ def test_native_argv():
         )
 
 
+def smoke_runtime(model):
+    runtime = build(Config(model), **load("examples/native.py"))
+    runtime.backend.smoke_test = True
+    return runtime
+
+
+def test_smoke_plan():
+    args = smoke_runtime("/models/Qwen3-8B").commands()[0]
+    assert args[args.index("--max-model-len") + 1] == "2048"
+    assert args[args.index("--max-num-seqs") + 1] == "1"
+    assert "--enforce-eager" in args
+    assert "--scheduler-cls" in args
+    assert "--max-model-len" not in build(Config("demo")).commands()[0]
+
+
 @pytest.mark.skipif(
     os.getenv("RUN_GPU") != "1", reason="requires Linux GPU and staged model"
 )
 def test_native_live(tmp_path, monkeypatch):
     model = str(Path(os.environ["LOCAL_MODEL"]).resolve(strict=True))
+    assert Path(model).is_dir() and (Path(model) / "config.json").is_file()
     marker = tmp_path / "scheduled"
     monkeypatch.setenv("HF_HUB_OFFLINE", "1")
     monkeypatch.setenv("LLM_RUNTIME_MARKER", str(marker))
 
     class Smoke(Local):
         def monitor(self):
+            assert not marker.exists(), "scheduler ran before the test request"
             payload = json.dumps(
-                {"model": model, "prompt": "Two plus two is", "max_tokens": 4}
+                {
+                    "model": model,
+                    "prompt": "Two plus two is",
+                    "max_tokens": 16,
+                    "temperature": 0,
+                }
             ).encode()
             req = Request(
                 "http://127.0.0.1:8000/v1/completions",
@@ -42,10 +64,14 @@ def test_native_live(tmp_path, monkeypatch):
                 headers={"Content-Type": "application/json"},
             )
             with urlopen(req, timeout=90) as response:
-                assert json.load(response)["usage"]["completion_tokens"] > 0
-            assert marker.exists()
+                result = json.load(response)
+            assert result["model"] == model
+            assert 0 < result["usage"]["completion_tokens"] <= 16
+            assert result["choices"][0]["text"].strip()
+            assert result["choices"][0]["finish_reason"] in ("stop", "length")
+            assert marker.is_file(), "TraceScheduler did not schedule tokens"
 
-    build(Config(model), **load("examples/native.py")).run(Smoke())
+    smoke_runtime(model).run(Smoke())
 
 
 def test_scheduler_delegates(monkeypatch, tmp_path):
@@ -78,3 +104,19 @@ def test_scheduler_delegates(monkeypatch, tmp_path):
     output.total_num_scheduled_tokens = 1
     assert scheduler.schedule() is output
     assert marker.is_file()
+
+
+def test_worker_version_guard(monkeypatch):
+    import importlib.metadata
+
+    from llm_runtime.vllm import VLLM
+
+    backend = VLLM()
+    monkeypatch.setattr(importlib.metadata, "version", lambda name: "0.11.2+cu129")
+    backend.verify_local()
+    for unsupported in ("0.11.3", "0.11.2+unknown"):
+        monkeypatch.setattr(
+            importlib.metadata, "version", lambda name, value=unsupported: value
+        )
+        with pytest.raises(RuntimeError, match="install vllm"):
+            backend.verify_local()

@@ -13,3 +13,4 @@ dev=["pytest>=8","ruff"]
 llm-runtime="llm_runtime.cli:main"
 [tool.setuptools.packages.find]
 where=["src"]
+include=["llm_runtime"]

@@ -1,0 +1,2 @@
+model: /models/qwen3-14b
+workers: 2

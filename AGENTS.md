@@ -1,6 +1,6 @@
 # llm-runtime — implementation brief
 
-Read STATUS.md before starting. Work in this folder as a new standalone repository. Continue through all feasible milestones in the same task. Implement and test, including after the audit. Keep the user informed in VS Code with concise findings, commands, files changed and results. No manual relay to another chat is needed. When context resets, use the working tree and STATUS.md to resume. Keep this file as durable project guidance and STATUS.md as a short current snapshot; avoid accumulating reports.
+Read STATUS.md before starting. Work in this folder as a new standalone repository. Continue through all feasible milestones in the same task. Implement and test, including after the audit. Keep the user informed in VS Code with concise findings, commands, files changed and results. No manual relay to another chat is needed. When context resets, use the working tree, STATUS.md and HANDOFF.md to resume. Before context exhaustion, refresh HANDOFF.md in place with decisions, tested results, active operations, deadlines and next steps. Provide a short new-chat prompt. Keep this file as durable project guidance and STATUS.md as a short current snapshot; avoid accumulating reports.
 
 ## Goal and scope
 Build a small Python successor to https://github.com/ankitrosh/llm-eks-v1. A newcomer can trace a request, override one function, run the same contract tests as the defaults, then deploy. Favor readability and working end-to-end examples. Keep llm-eks-v1 and hybrid-moe untouched. MoE, CPU/GPU offloading, custom transformer math and old versioned scripts are out of scope.
@@ -13,3 +13,9 @@ Build a small Python successor to https://github.com/ankitrosh/llm-eks-v1. A new
 - Validate necessary invariants at boundaries, e.g. unique ranks and coherent endpoints. Delegate model and kernel limitations to the backend. No fixed layer counts, GPU types, rank counts, families, or cloud provider requirements. Network configuration concerns endpoints and topology, not replacement of vLLM collectives.
 - Local execution and Kubernetes are deployment adapters. AWS optional. Separate offline planning/rendering from live operations. Reuse vLLM's API and benchmark tools, avoid a redundant proxy. Readiness, shutdown, logs and bounded opt-in recovery should have clear ownership.
 - Remain local for initial implementation. Preserve user edits. No paid provisioning, model downloads, external pushes, cluster mutations or destructive actions without explicit authorization. Continue independent work while blocked. Avoid writing secrets to logs or artifacts.
+
+## AWS operations
+- Use existing CLI authentication with profile `llm-runtime` and region `us-east-2`. Autonomous read-only discovery is permitted. Verify caller and region before operations. Public pricing queries may use the catalog endpoint with Ohio filters.
+- Never expose or commit credentials, session tokens or private authentication material. Keep account-specific inventory out of examples.
+- Require explicit approval before billable provisioning, destructive operations or IAM permission changes. Agree on budget, expiration and teardown scope before launching. Discovery does not authorize infrastructure changes.
+- Keep AWS-specific code and settings in deployment tooling or documentation outside the core inference framework.

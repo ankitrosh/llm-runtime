@@ -9,6 +9,10 @@ for module, args in [
     ("pytest", "-q"),
     ("llm_runtime.cli", "test"),
     ("llm_runtime.cli", "test --overrides examples/overrides.py"),
+    (
+        "llm_runtime.cli",
+        "test --config examples/staged.yaml --overrides examples/staged.py",
+    ),
     ("llm_runtime.cli", "plan"),
     ("llm_runtime.cli", "plan --config examples/small.yaml"),
     ("llm_runtime.cli", "plan --config examples/other.yaml"),

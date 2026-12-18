@@ -4,9 +4,9 @@ import os
 from importlib.metadata import version
 from pathlib import Path
 
-from .vllm import VERSION
+from .vllm import SUPPORTED_VERSIONS, VERSION
 
-if version("vllm") != VERSION:
+if version("vllm") not in SUPPORTED_VERSIONS:
     raise RuntimeError(f"TraceScheduler requires vllm=={VERSION}")
 
 from vllm.v1.core.sched.scheduler import Scheduler

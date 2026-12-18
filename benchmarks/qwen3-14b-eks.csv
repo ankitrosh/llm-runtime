@@ -1,0 +1,13 @@
+scheduler,concurrency,repeat,input_tokens_per_request,total_output_tokens,median_e2e_ms,median_ttft_ms,median_tpot_ms,aggregate_output_tokens_per_second
+default,1,1,143,64,4200.8,111.2,64.9,15.23
+default,1,2,143,64,4204.8,110.8,65.0,15.22
+default,2,1,143,128,4273.0,203.9,64.6,29.95
+default,2,2,143,128,4582.7,139.4,70.5,27.82
+default,4,1,143,256,4676.9,239.0,70.4,54.32
+default,4,2,143,256,4439.9,342.3,65.0,57.64
+TraceScheduler,1,1,143,64,4198.5,111.1,64.9,15.24
+TraceScheduler,1,2,143,64,4195.1,110.0,64.8,15.25
+TraceScheduler,2,1,143,128,4269.4,203.2,64.5,29.98
+TraceScheduler,2,2,143,128,4552.4,138.9,70.1,28.01
+TraceScheduler,4,1,143,256,4437.6,341.6,65.0,57.67
+TraceScheduler,4,2,143,256,4646.6,231.2,70.1,54.47

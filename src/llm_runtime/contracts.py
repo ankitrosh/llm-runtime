@@ -1,9 +1,11 @@
-"""One worker per node. Rank zero serves HTTP and owns rendezvous."""
+"""One rank per worker. Rank zero serves HTTP and owns rendezvous."""
 
 from dataclasses import dataclass
 from typing import Protocol
 
 import yaml
+
+from . import defaults
 
 
 def positive(n):
@@ -15,6 +17,7 @@ def identifier(value):
         not isinstance(value, str)
         or not value
         or value.startswith("-")
+        or "\0" in value
         or any(c.isspace() for c in value)
         or ":" in value
     ):
@@ -25,10 +28,10 @@ def identifier(value):
 @dataclass(frozen=True)
 class Config:
     model: str
-    workers: int = 1
-    gpus: int = 1
-    port: int = 8000
-    master_port: int = 29500
+    workers: int = defaults.WORKERS
+    gpus: int = defaults.GPUS
+    port: int = defaults.PORT
+    master_port: int = defaults.MASTER_PORT
 
     def __post_init__(self):
         identifier(self.model)
