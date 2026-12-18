@@ -17,7 +17,7 @@ The freeze and benchmark documents describe historical GPU evidence. Scheduler i
 
 ## Capability matrix
 
-“Live” means the behavior was observed in M8–14. See [current validation](STATUS.md) for later offline and hosted tests. No listed extension requires editing framework internals within the stated limits.
+“Live” includes observations from M8–14. See [current validation](STATUS.md) for the release candidate GPU checks and hosted tests. No listed extension requires editing framework internals within the stated limits.
 
 | Capability | User entry point | Evidence | Internal edits |
 | --- | --- | --- | --- |
@@ -32,7 +32,7 @@ The freeze and benchmark documents describe historical GPU evidence. Scheduler i
 | Quantization | VLLM(options={"quantization": "awq"}) with compatible weights | CPU argv only | No |
 | Other optimizations | options with scalar long flags or None for switches | CPU, eager execution live | No |
 | Deployment | runtime.run(adapter), CLI local or kubernetes | CPU doubles, loopback, live EC2 and EKS | No |
-| Kubernetes rendering | Kubernetes(..., renderer=fn) or CLI --overrides examples/staged.py | Python live, CLI offline and mocked deploy | No |
+| Kubernetes rendering | Kubernetes(..., renderer=fn) or CLI --overrides examples/staged.py | Python and CLI live on EKS | No |
 | Backend | build(config, backend=obj) or public backend in override file | Planning double and HTTP test double only | No |
 | Native scheduling | examples/native.py, install TraceScheduler on each worker | Stub, live invocation and completions | No for compatible extensions |
 

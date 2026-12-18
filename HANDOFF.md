@@ -1,6 +1,6 @@
 # Resume llm-runtime
 
-Final offline release preparation from 2026-12-18 UTC. Use the current working tree over this snapshot if they differ. The repository is standalone on main. Working changes build on 515f557. Check git status and the latest commit before resuming. No image or package release was made.
+Release candidate validation from 2026-12-18 UTC. Use the current working tree over this snapshot if they differ. The repository is standalone on main. Live checks passed on 8a7e66e. Check git status and the latest commit before resuming. No image or package release was made.
 
 ## Start here
 
@@ -37,12 +37,12 @@ See STATUS.md for headline results, AWS_VALIDATION.md for model and image revisi
 
 ## Operational boundary
 
-Both temporary runs ended. December approvals were scoped to those runs only. No timer, monitoring job or cloud work needs to continue. Maintain read-only discovery using profile llm-runtime and us-east-2. Require new explicit approvals for paid work, IAM changes, destructive actions, downloads and pushes per AGENTS.md. Keep credentials, kubeconfigs, private keys and account identifiers outside the repo. AWS MCP was reached via a temporary Cursor-configured proxy. Verify current tool availability before relying on it.
+All temporary runs ended. December approvals were scoped to those runs only. No timer, monitoring job or cloud work needs to continue. Maintain read-only discovery using profile llm-runtime and us-east-2. Require new explicit approvals for paid work, IAM changes, destructive actions, downloads and pushes per AGENTS.md. Keep credentials, kubeconfigs, private keys and account identifiers outside the repo. AWS MCP was reached via a temporary Cursor-configured proxy. Verify current tool availability before relying on it.
 
-The final inventory found zero EKS clusters, Auto Scaling groups, launch templates, run roles, run network interfaces, EIPs or unattached disks. Pre-existing storage, IAM and networking were preserved. No V1 resources were cleaned up. The two runs together were estimated at about $1.22–1.56 before taxes or discounts. Billing has not been reconciled. Do not attribute pre-existing storage costs to these runs.
+The final inventory found zero EKS clusters, Auto Scaling groups, launch templates, run roles, run network interfaces, EIPs or unattached disks. Pre-existing storage, IAM and networking were preserved. No V1 resources were cleaned up. The first two runs together were estimated at about $1.22–1.56 before taxes or discounts. Billing has not been reconciled. Do not attribute pre-existing storage costs to these runs.
 
 ## Release preparation
 
-See STATUS.md for hosted baseline and local results. Include MANIFEST.in in any future commit. The source archive includes offline examples and CI. The wheel contains the package and CLI. No operations or deadlines are active. License decision, hosted checks on final edits and authorized packaged GPU smoke remain open.
+See STATUS.md for hosted CI and final GPU evidence on 8a7e66e. The CLI ran from the wheel built from the source distribution. The EKS workers used the same wheel’s modules mounted via ConfigMap. No operations or deadlines remain active. The temporary cluster, workers and roles were removed. License selection remains open.
 
-Resume prompt: Read AGENTS.md, STATUS.md and HANDOFF.md, inspect the working tree against 515f557 and preserve the offline release fixes. Do not publish or launch infrastructure.
+Resume prompt: Read AGENTS.md, STATUS.md and HANDOFF.md. Check Git status and preserve existing edits. Do not publish or launch infrastructure without fresh approval.

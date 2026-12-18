@@ -1,8 +1,21 @@
 # Current state
 
-0.1.0 release candidate. [Hosted run 50275280760](https://github.com/ankitrosh/llm-runtime/actions/runs/50275280760) passed on Python 3.12 and 3.13 at M15, each with 59 passes and one GPU skip. The subsequent correctness and packaging changes were tested offline on macOS Python 3.13 (74 passed, one GPU skip). Hosted CI has yet to run on these edits. License undecided. Historical live tests below predate M15 and the final fixes. Fresh authorization required for live work.
+0.1.0 release candidate at `8a7e66e`. [Hosted CI](https://github.com/ankitrosh/llm-runtime/actions/runs/50279290932) passed on Python 3.12 and 3.13, each with 74 passes and one GPU skip. macOS Python 3.13 matched both in the checkout and with the installed wheel. License undecided.
 
-## EKS
+## Release candidate GPU smoke, 2026-12-18
+
+The installed CLI deployed to a fresh EKS 1.35 cluster with two g5.xlarge workers. The pinned vLLM 0.11.2+cu129 image loaded Python modules extracted from the verified wheel via ConfigMap. Both models used eager mode, 2,048 tokens and one sequence. Each returned 16 completion tokens, logged TraceScheduler invocation and exposed only rank zero through the Service.
+
+| Model | Workers | CLI launch to ready | Shutdown |
+| --- | ---: | ---: | --- |
+| Qwen3-8B | 1 | 126.8 s | SIGTERM, exit 143 |
+| Qwen3-14B | 2 | 124.0 s | Deleted rank one after completion, CLI diagnosed worker exit and exited 2 |
+
+Both runs left zero Pods or Services under their run labels. Distributed logs confirmed PP ranks 0 and 1 on separate nodes, world size 2 and 13.7641 GiB per GPU for model loading. These were smoke checks with staged weights and cached images. No new throughput benchmark or custom Docker build was performed.
+
+The approved run lasted about 36 minutes including teardown. Both instances terminated. At 11:27 UTC, checks found no remaining run volumes, cluster, Auto Scaling group, cluster network interfaces or security group, launch template, instance profile or temporary roles. Estimated infrastructure cost $0.60–0.90 before tax, billing unverified. Fresh authorization is required for further live work.
+
+## Historical EKS benchmark
 
 EKS 1.35, two g5.xlarge A10Gs, one zone, staged weights and trusted runtime package, vLLM 0.11.2+cu129. Single-node OPT-125M with 0.8 memory override and Qwen3-8B both returned text and invoked TraceScheduler. OPT answered the arithmetic prompt incorrectly. Two-node Qwen3-14B BF16 used PP=2, TP=1. Rank logs confirmed world size 2 and 13.76 GiB model allocation per GPU.
 
