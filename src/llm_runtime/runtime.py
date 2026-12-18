@@ -1,0 +1,41 @@
+from dataclasses import dataclass
+
+from .contracts import Backend, Plan
+
+
+@dataclass
+class Runtime:
+    plan: Plan
+    backend: Backend
+
+    def commands(self, master="127.0.0.1", bind="127.0.0.1"):
+        result = {}
+        for rank in self.plan.ranks:
+            args = self.backend.command(self.plan, rank, master, bind)
+            if (
+                not isinstance(args, list)
+                or not args
+                or not all(isinstance(a, str) and a and "\0" not in a for a in args)
+            ):
+                raise ValueError(f"invalid argv for rank {rank}")
+            result[rank] = args
+        return result
+
+    def run(self, deployment, timeout=600):
+        """Foreground ownership. stop must tolerate partial start and repeated calls."""
+        try:
+            deployment.start(self)
+            deployment.wait_ready(timeout)
+            deployment.monitor()
+        finally:
+            deployment.stop()
+
+
+def check(runtime):
+    """Reusable offline checks. Also assert domain-specific results in caller tests."""
+    if not isinstance(runtime.backend.image, str) or not runtime.backend.image.strip():
+        raise ValueError("expected worker image")
+    commands = runtime.commands()
+    if commands != runtime.commands():
+        raise ValueError("command generation must be deterministic")
+    return commands
