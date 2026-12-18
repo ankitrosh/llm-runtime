@@ -41,8 +41,8 @@ All temporary runs ended. December approvals were scoped to those runs only. No 
 
 The final inventory found zero EKS clusters, Auto Scaling groups, launch templates, run roles, run network interfaces, EIPs or unattached disks. Pre-existing storage, IAM and networking were preserved. No V1 resources were cleaned up. The first two runs together were estimated at about $1.22–1.56 before taxes or discounts. Billing has not been reconciled. Do not attribute pre-existing storage costs to these runs.
 
-## Release preparation
+## Modular contracts
 
-See STATUS.md for hosted CI and final GPU evidence on 8a7e66e. The CLI ran from the wheel built from the source distribution. The EKS workers used the same wheel’s modules mounted via ConfigMap. No operations or deadlines remain active. The temporary cluster, workers and roles were removed. License selection remains open.
+The working tree builds on eab3623. The hosted and GPU checks at 8a7e66e predate these local changes. See STATUS.md for current results. Run individual test modules with `python -m pytest --import-mode=importlib tests/test_model.py` or use `python ci.py` for the full offline suite. Tests share a CLI fixture via conftest.py, included in the source distribution. The opt-in test moved to tests/test_live.py. The disposable mutation never touched the checkout. No active operations or deadlines. License remains open.
 
-Resume prompt: Read AGENTS.md, STATUS.md and HANDOFF.md. Check Git status and preserve existing edits. Do not publish or launch infrastructure without fresh approval.
+Resume prompt: Read AGENTS.md and STATUS.md, inspect tracked and untracked changes since eab3623 and preserve the modular contract pass. Do not commit, push or launch infrastructure without fresh authorization.

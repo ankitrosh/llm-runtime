@@ -1,84 +1,36 @@
-import json
 import os
+import subprocess
+import sys
 from unittest.mock import Mock
+from urllib.request import urlopen
 
 import pytest
-import yaml
-from test_contracts import cli
 
 from llm_runtime import Config, build
-from llm_runtime.deploy import Kubernetes, Local, render
+from llm_runtime.deploy import Local
 
 
-@pytest.mark.parametrize("n", [1, 2, 3])
-def test_render(n):
-    r = build(Config("example", n, 2))
-    service, *pods = render(r)
-    assert service["spec"]["publishNotReadyAddresses"]
-    assert len(pods) == n
-    for rank, pod in enumerate(pods):
-        c = pod["spec"]["containers"][0]
-        args = c["command"]
-        assert args[:3] == ["vllm", "serve", "example"]
-        for key, value in {
-            "node-rank": rank,
-            "master-addr": "llm",
-            "master-port": 29500,
-            "nnodes": n,
-            "pipeline-parallel-size": n,
-            "tensor-parallel-size": 2,
-            "distributed-executor-backend": "mp",
-        }.items():
-            assert args[args.index("--" + key) + 1] == str(value)
-        assert ("--headless" in args) == bool(rank)
-        assert ("exec" in c["readinessProbe"]) == bool(rank)
-        if rank:
-            assert c["readinessProbe"]["exec"]["command"][0] == "python3"
-        assert c["resources"]["limits"]["nvidia.com/gpu"] == 2
-        assert pod["metadata"]["labels"]["rank"] == str(rank)
+@pytest.mark.parametrize("failure", ["start", "wait_ready", "monitor", None])
+def test_lifecycle(failure):
+    events = []
 
+    class FakeDeployment:
+        def __getattr__(self, name):
+            def action(*args):
+                events.append(name)
+                if name == failure:
+                    raise RuntimeError(name)
 
-def test_actual_cli():
-    result = cli("render", "--config", "examples/two.yaml")
-    assert len(list(yaml.safe_load_all(result.stdout))) == 3
-    assert cli("deploy").returncode
-    assert cli("deploy", "--live", "--target", "kubernetes").returncode
+            return action
 
-
-def test_partial_create():
-    k = Kubernetes("ctx", "ns")
-    k.call = Mock(side_effect=["", "", RuntimeError("create"), ""])
-    with pytest.raises(RuntimeError, match="create"):
-        build(Config("m", 2)).run(k)
-    k.call.assert_called_with(
-        "delete",
-        "pod/" + k.name + "-0",
-        "service/" + k.name,
-        "--ignore-not-found",
-        "--wait=false",
-    )
-    k.stop()
-    assert k.call.call_count == 4
-
-
-def test_readiness():
-    k = Kubernetes("ctx", "ns")
-    k.count = 2
-    pod = {
-        "metadata": {"name": k.name + "-0", "labels": {"run": k.name, "rank": "0"}},
-        "status": {"conditions": [{"type": "Ready", "status": "True"}]},
-    }
-    other = {
-        "metadata": {"name": k.name + "-1", "labels": {"run": k.name, "rank": "1"}},
-        "status": {"phase": "Pending"},
-    }
-    k.call = lambda *args: json.dumps({"items": [pod, other]})
-    assert not k.ready()
-    other["status"] = pod["status"].copy()
-    assert k.ready()
-    other["status"]["phase"] = "Failed"
-    with pytest.raises(RuntimeError, match="exited"):
-        k.ready()
+    run = build(Config("x")).run
+    if failure:
+        with pytest.raises(RuntimeError, match=failure):
+            run(FakeDeployment())
+    else:
+        run(FakeDeployment())
+    order = ["start", "wait_ready", "monitor"]
+    assert events == order[: order.index(failure) + 1 if failure else 3] + ["stop"]
 
 
 def test_local():
@@ -97,7 +49,6 @@ def test_timeout():
 
 
 def test_shutdown_escalation(monkeypatch):
-    import subprocess
 
     from llm_runtime import deploy
 
@@ -121,7 +72,6 @@ def test_cli_sigterm_stops_local_server(tmp_path):
 
     import signal
     import socket
-    import subprocess
     import sys
     import time
 
@@ -129,7 +79,7 @@ def test_cli_sigterm_stops_local_server(tmp_path):
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
     config = tmp_path / "config.yaml"
-    config.write_text(f"model: demo\nport: {port}\n")
+    config.write_text(f"model: demo\nworkers: 1\nport: {port}\n")
     server = tmp_path / "server.py"
     server.write_text("""
 import os
@@ -191,76 +141,6 @@ backend = _FakeBackend()
                 proc.wait(timeout=25)
 
 
-def test_staged_renderer():
-    from functools import partial
-    from runpy import run_path
-
-    staged = run_path("examples/staged.py")["renderer"]
-    renderer = partial(staged, directory="/var/models", package="runtime")
-    adapter = Kubernetes("ctx", "test", renderer=renderer)
-    adapter.call = Mock(return_value="")
-    runtime = build(Config("/models/example", 2))
-    adapter.start(runtime)
-    service, *pods = [json.loads(c.kwargs["data"]) for c in adapter.call.call_args_list]
-    assert service == next(render(runtime, adapter.name))
-    assert len(pods) == 2
-    for pod in pods:
-        spec = pod["spec"]
-        engine = spec["containers"][0]
-        assert spec["volumes"][1]["hostPath"]["path"] == "/var/models"
-        assert spec["volumes"][2]["configMap"]["name"] == "runtime"
-        assert all(m["readOnly"] for m in engine["volumeMounts"][1:])
-        assert engine["command"][2] == "/models/example"
-        assert {"name": "HF_HUB_OFFLINE", "value": "1"} in engine["env"]
-    adapter.stop()
-
-
-def test_kubernetes_request_timeout(monkeypatch):
-    run = Mock(return_value=Mock(stdout="ok"))
-    monkeypatch.setattr("llm_runtime.deploy.subprocess.run", run)
-    adapter = Kubernetes("ctx", "ns", request_timeout=45)
-    assert adapter.call("get", "pods") == "ok"
-    assert "--request-timeout=45s" in run.call_args.args[0]
-    assert run.call_args.kwargs["timeout"] == 55
-    for invalid in (0, -1, True, 1.5):
-        with pytest.raises(ValueError, match="timeout"):
-            Kubernetes("ctx", "ns", request_timeout=invalid)
-
-
-@pytest.mark.parametrize("confirmed", [0, 1])
-def test_unconfirmed_create(confirmed):
-    import subprocess
-
-    k = Kubernetes("ctx", "ns")
-    timeout = subprocess.TimeoutExpired("kubectl", 25)
-    k.call = Mock(side_effect=[""] * confirmed + [timeout, ""])
-    with pytest.raises(RuntimeError, match=f"Inspect run={k.name}") as error:
-        build(Config("m")).run(k)
-    assert error.value.__cause__ is timeout
-    if confirmed:
-        k.call.assert_called_with(
-            "delete", "service/" + k.name, "--ignore-not-found", "--wait=false"
-        )
-    k.stop()
-    assert k.call.call_count == 1 + 2 * confirmed
-
-
-def test_cleanup_failure_is_visible_and_retryable():
-    k = Kubernetes("ctx", "ns")
-    k.call = Mock(
-        side_effect=["", "", RuntimeError("poll"), RuntimeError("delete"), ""]
-    )
-    with pytest.raises(RuntimeError, match="delete") as error:
-        build(Config("m")).run(k)
-    assert str(error.value.__context__) == "poll"
-    assert len(k.created) == 2
-    k.stop()
-    k.stop()
-    assert k.call.call_count == 5
-    assert k.call.call_args_list[-1] == k.call.call_args_list[-2]
-    assert not k.created
-
-
 def test_local_stop_retains_handle_on_failure(monkeypatch):
     from llm_runtime import deploy
 
@@ -277,64 +157,10 @@ def test_local_stop_retains_handle_on_failure(monkeypatch):
     process.wait.assert_called_once_with(timeout=5)
 
 
-def test_staged_cli(monkeypatch):
-    import sys
-
-    from llm_runtime import cli as entry
-    from llm_runtime.runtime import Runtime
-
-    args = ["--config", "examples/staged.yaml", "--overrides", "examples/staged.py"]
-    assert cli("test", *args).returncode == 0
-    result = cli("render", *args)
-    assert result.returncode == 0, result.stderr
-    _, *pods = yaml.safe_load_all(result.stdout)
-    assert len(pods) == 2
-    for pod in pods:
-        spec = pod["spec"]
-        assert spec["volumes"][1]["hostPath"]["path"] == "/srv/models"
-        command = spec["containers"][0]["command"]
-        assert command[command.index("--max-num-seqs") + 1] == "4"
-        assert "--scheduler-cls" in command
-    seen = []
-
-    def capture(runtime, adapter, timeout):
-        seen.extend(adapter.renderer(runtime, "llm"))
-
-    monkeypatch.setattr(Runtime, "run", capture)
-    monkeypatch.setattr(
-        sys,
-        "argv",
-        [
-            "llm-runtime",
-            "deploy",
-            *args,
-            "--live",
-            "--target",
-            "kubernetes",
-            "--context",
-            "ctx",
-            "--namespace",
-            "ns",
-        ],
-    )
-    entry.main()
-    assert seen[1:] == pods
-
-
-def test_incomplete_renderer_fails_before_create():
-    adapter = Kubernetes("ctx", "ns", renderer=lambda runtime, name: [])
-    adapter.call = Mock()
-    with pytest.raises(ValueError, match="missing resources"):
-        build(Config("m")).run(adapter)
-    adapter.call.assert_not_called()
-
-
 @pytest.mark.skipif(os.name != "posix", reason="POSIX process groups")
 def test_occupied_endpoint():
-    import sys
     from http.server import BaseHTTPRequestHandler, HTTPServer
     from threading import Thread
-    from urllib.request import urlopen
 
     class Healthy(BaseHTTPRequestHandler):
         def do_GET(self):
@@ -353,7 +179,10 @@ def test_occupied_endpoint():
         try:
             with pytest.raises(RuntimeError, match=str(server.server_port)):
                 local.start(
-                    build(Config("demo", port=server.server_port), backend=backend)
+                    build(
+                        Config("demo", workers=1, port=server.server_port),
+                        backend=backend,
+                    )
                 )
                 assert not local.ready()
             assert local.process is None
@@ -366,84 +195,62 @@ def test_occupied_endpoint():
             thread.join()
 
 
-@pytest.mark.parametrize("change", ["rank", "selector", "scope", "extra", "both"])
-def test_invalid_routing(change):
-    def broken(runtime, name):
-        service, leader, other = render(runtime, name)
-        selector = service["spec"]["selector"]
-        if change == "rank":
-            other["metadata"]["labels"]["rank"] = "0"
-        elif change == "selector":
-            selector["rank"] = "7"
-        elif change == "scope":
-            del selector["run"]
-        elif change == "extra":
-            selector["role"] = "missing"
-        else:
-            del selector["rank"]
-        return service, leader, other
-
-    adapter = Kubernetes("ctx", "ns", renderer=broken)
-    adapter.call = Mock()
-    with pytest.raises(ValueError):
-        adapter.start(build(Config("m", 2)))
-    adapter.call.assert_not_called()
-
-
-@pytest.mark.parametrize(
-    "change", ["missing", "duplicate", "substitute", "rank", "run", "terminating"]
-)
-def test_worker_identity(change):
-    k = Kubernetes("ctx", "ns")
-    k.call = Mock()
-    k.start(build(Config("m", 2)))
-    _, *pods = render(build(Config("m", 2)), k.name)
-    for pod in pods:
-        pod["status"] = {"conditions": [{"type": "Ready", "status": "True"}]}
-    k.call = lambda *args: json.dumps({"items": pods})
-    pods.reverse()
-    assert k.ready()
-    meta = pods[0]["metadata"]
-    if change == "missing":
-        pods.pop()
-    elif change == "duplicate":
-        pods[0] = pods[1]
-    elif change == "substitute":
-        meta["name"] = "foreign"
-    elif change == "terminating":
-        meta["deletionTimestamp"] = "now"
-    else:
-        meta["labels"][change] = "wrong"
-    with pytest.raises(RuntimeError):
-        k.ready()
-
-
-def test_cli_double_failure(monkeypatch, capsys):
-    import subprocess
-    import sys
+@pytest.mark.parametrize("failure", ["nested", "missing", "chained", "cleanup only"])
+def test_failure_diagnostics(failure, monkeypatch, tmp_path, capsys):
+    import importlib.metadata
 
     from llm_runtime import cli as entry
 
-    k = Kubernetes("ctx", "ns")
-    k.call = Mock(
-        side_effect=[
-            "",
-            subprocess.TimeoutExpired("kubectl", 25),
-            RuntimeError("delete failed"),
-            "",
-        ]
-    )
-    monkeypatch.setattr(entry, "Kubernetes", lambda *args, **kwargs: k)
+    config = tmp_path / "config.yaml"
+    config.write_text("model: demo\nworkers: 1\n")
     monkeypatch.setattr(
-        sys, "argv", ["llm-runtime", "deploy", "--live", "--target", "kubernetes"]
+        sys, "argv", ["llm-runtime", "deploy", "--live", "--config", str(config)]
     )
-    with pytest.raises(SystemExit):
+    local = Local()
+    monkeypatch.setattr(entry, "Local", lambda: local)
+
+    def missing(name):
+        try:
+            raise StopIteration
+        except StopIteration:
+            raise importlib.metadata.PackageNotFoundError(name)
+
+    def start(runtime):
+        if failure == "cleanup only":
+            return
+        try:
+            raise ValueError("internal")
+        except ValueError:
+            raise RuntimeError("start failed")
+
+    def stop():
+        if failure in ("chained", "cleanup only"):
+            try:
+                raise OSError("internal")
+            except OSError as cause:
+                raise RuntimeError("stop failed") from cause
+
+    if failure == "missing":
+        monkeypatch.setattr(importlib.metadata, "version", missing)
+        monkeypatch.setattr(
+            "llm_runtime.deploy.socket.create_connection",
+            Mock(side_effect=ConnectionRefusedError),
+        )
+    else:
+        local.start = start
+        local.wait_ready = Mock()
+        local.monitor = Mock()
+    local.stop = Mock(side_effect=stop)
+    with pytest.raises(SystemExit) as exc:
         entry.main()
+    assert exc.value.code == 2
+    local.stop.assert_called_once_with()
     error = capsys.readouterr().err
-    assert f"Unconfirmed create of pod/{k.name}-0" in error
-    assert f"Inspect run={k.name}" in error and "delete failed" in error
-    assert k.created == ["service/" + k.name]
-    k.stop()
-    k.stop()
-    assert k.call.call_count == 4
-    assert k.call.call_args_list[-1] == k.call.call_args_list[-2]
+    if failure == "missing":
+        assert "vllm" in error
+    elif failure != "cleanup only":
+        assert "start failed" in error
+    if failure in ("chained", "cleanup only"):
+        assert "Cleanup failed" in error and "stop failed" in error
+    else:
+        assert "Cleanup failed" not in error

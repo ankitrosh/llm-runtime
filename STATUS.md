@@ -2,6 +2,10 @@
 
 0.1.0 release candidate at `8a7e66e`. [Hosted CI](https://github.com/ankitrosh/llm-runtime/actions/runs/50279290932) passed on Python 3.12 and 3.13, each with 74 passes and one GPU skip. macOS Python 3.13 matched both in the checkout and with the installed wheel. License undecided.
 
+## Local modular contract pass after eab3623
+
+Python 3.13 on macOS passed 112 tests with one opt-in GPU skip. Each module runs independently. The suite tolerates changes to the root model, worker count, default memory and master port. Bypassing the resolved model fails both Python and CLI propagation tests. Readiness now requires Running plus Ready=True. Runtime records deployment and cleanup failures separately. These changes have local evidence only. The hosted and GPU results refer to earlier code.
+
 ## Release candidate GPU smoke, 2026-12-18
 
 The installed CLI deployed to a fresh EKS 1.35 cluster with two g5.xlarge workers. The pinned vLLM 0.11.2+cu129 image loaded Python modules extracted from the verified wheel via ConfigMap. Both models used eager mode, 2,048 tokens and one sequence. Each returned 16 completion tokens, logged TraceScheduler invocation and exposed only rank zero through the Service.

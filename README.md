@@ -37,25 +37,46 @@ python -m pytest -q tests/test_contracts.py
 
 The CLI executes explicitly selected **trusted Python**. Prefix helpers and imports with an underscore. Public names select `model`, `ranks`, `memory`, `backend` or the Kubernetes `renderer`. YAML never selects code. Keep secrets out of inputs, arguments, manifests and errors.
 
-The CLI test checks offline contracts and manifest structure. Assert your intended change too.
+## 3. Test an adapter from an installed wheel
+
+In a new directory, save this trusted file as `overrides.py`.
 
 ```python
-from llm_runtime import Config, build
-from llm_runtime.runtime import check
-from llm_runtime.vllm import VLLM
-
-backend = VLLM(
-    options={"max_model_len": 2048, "max_num_seqs": 4, "enforce_eager": None}
-)
-runtime = build(Config("Qwen/Qwen3-8B"), memory=lambda config: 0.8, backend=backend)
-assert runtime.plan.memory == 0.8
-argv = check(runtime)[0]
-assert argv[argv.index("--max-num-seqs") + 1] == "4"
+def model(config):
+    return "demo/selected"
 ```
 
-## 3. Replace the backend
+Use the same checks for the defaults and your override. No repository tests or GPU are required.
 
-To replace the engine, pass an object with `image` and a deterministic `command(plan, rank, master, bind)` returning a nonempty list of nonempty argument strings. Honor the rank and endpoints. Pass it as `build(config, backend=your_backend)` and run `check(runtime)`, or export `backend` from a trusted override file and run `llm-runtime test --overrides examples/overrides.py` after adding it there. See the [test double](tests/test_contracts.py) and [capability matrix](ARCHITECTURE.md).
+```sh
+printf 'model: demo/original\nworkers: 2\n' > config.yaml
+llm-runtime test
+llm-runtime test --overrides overrides.py
+llm-runtime render --overrides overrides.py
+```
+
+Config and Plan check identifiers, endpoints, rank coverage and memory bounds. The CLI runs `check` for a nonblank image and repeatable, valid argv, then `manifests` for resource names, labels and leader routing. These checks cannot tell whether an engine flag implements your intent. Add an assertion for the behavior you own. For this vLLM example, check the model in every worker command.
+
+```python
+from llm_runtime import build, read
+from llm_runtime.deploy import manifests
+from llm_runtime.runtime import check
+from overrides import model
+
+runtime = build(read("config.yaml"), model=model)
+check(runtime)
+docs = manifests(runtime, "demo")
+for pod in (d for d in docs if d["kind"] == "Pod"):
+    assert pod["spec"]["containers"][0]["command"][:3] == [
+        "vllm",
+        "serve",
+        "demo/selected",
+    ]
+```
+
+To replace the backend, export `backend` from the same file or pass `backend=your_backend` to `build`. Provide an image and a deterministic `command(plan, rank, master, bind)` returning a nonempty list of nonempty strings. Honor the resolved plan and endpoints. Replace the vLLM assertion with your own command semantics. For a custom renderer, pass it as the third argument to `manifests`. See the [recording test double](tests/test_contracts.py) and [adapter options](ARCHITECTURE.md).
+
+From a checkout, run one group with `python -m pytest -q tests/test_memory.py` or substitute any module under `tests/`. The [vLLM tests](tests/test_vllm.py) cover flag translation and the [live test](tests/test_live.py) is opt-in. Use your real config and the same trusted override file when deploying.
 
 ## 4. Deploy on authorized infrastructure
 
@@ -83,7 +104,7 @@ From another terminal set RUN to the printed label value, then use `kubectl --co
 [TraceScheduler](src/llm_runtime/scheduler.py) delegates to the pinned scheduler. Install the package on every worker. For a staged local model, the opt-in test runs one sequence in eager mode with a 2,048-token context. It requires generated text and a fresh scheduler marker.
 
 ```sh
-RUN_GPU=1 LOCAL_MODEL=/models/Qwen3-8B python -m pytest -q tests/test_native.py
+RUN_GPU=1 LOCAL_MODEL=/models/Qwen3-8B python -m pytest -q tests/test_live.py
 ```
 
 For a packaged worker, build [the image](examples/Dockerfile) and preload it or select an accessible tag in [native.py](examples/native.py). Append `--overrides examples/native.py` to both render and deploy. Look for `TraceScheduler scheduled tokens` after a request.

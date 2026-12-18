@@ -24,12 +24,22 @@ class Runtime:
 
     def run(self, deployment, timeout=defaults.STARTUP_TIMEOUT):
         """Foreground ownership. stop must tolerate partial start and repeated calls."""
+        failure = None
         try:
             deployment.start(self)
             deployment.wait_ready(timeout)
             deployment.monitor()
+        except BaseException as exc:
+            failure = exc
+            raise
         finally:
-            deployment.stop()
+            try:
+                deployment.stop()
+            except Exception as cleanup:
+                prefix = (
+                    f"Deployment failed: {failure}. " if failure is not None else ""
+                )
+                raise RuntimeError(f"{prefix}Cleanup failed: {cleanup}") from cleanup
 
 
 def check(runtime):

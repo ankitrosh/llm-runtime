@@ -245,7 +245,7 @@ class Kubernetes(Foreground):
                 "deletionTimestamp"
             ):
                 raise RuntimeError("worker exited: " + pod["metadata"]["name"])
-            ready &= status.get("phase") != "Pending" and any(
+            ready &= status.get("phase") == "Running" and any(
                 x["type"] == "Ready" and x["status"] == "True"
                 for x in status.get("conditions", [])
             )

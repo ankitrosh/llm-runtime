@@ -1,2 +1,3 @@
 include config.yaml ci.py .dockerignore ARCHITECTURE.md STATUS.md AWS_VALIDATION.md
 include examples/*.yaml examples/*.py examples/Dockerfile benchmarks/*.csv
+include tests/conftest.py
